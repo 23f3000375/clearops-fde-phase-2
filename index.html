@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClearOps Phase 2 — AI Invoice Extraction &amp; Deterministic Validation App</title>
+  <link rel="stylesheet" href="frontend/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">CO</span>
+        <div>
+          <div class="brand-title">ClearOps &middot; Phase 2 Rapid Prototype</div>
+          <span class="brand-sub">Multimodal Extraction + Deterministic Math &amp; GSTIN Validator</span>
+        </div>
+      </div>
+
+      <div class="api-config-bar">
+        <label class="api-label" for="apiBaseInput">Backend API:</label>
+        <input
+          type="url"
+          id="apiBaseInput"
+          class="api-input"
+          value="http://localhost:8000"
+          placeholder="http://localhost:8000"
+          aria-label="Backend API base URL"
+        />
+        <select id="providerSelect" class="api-select" aria-label="Extraction provider">
+          <option value="auto">Provider: Auto (Gemini &rarr; Groq &rarr; Demo)</option>
+          <option value="gemini">Gemini 2.5 Flash</option>
+          <option value="groq">Groq Fallback</option>
+          <option value="demo">Demo Mode (No Key)</option>
+        </select>
+        <button type="button" class="btn" id="pingHealthBtn">Check /health</button>
+        <span class="badge badge-slate" id="connStatusBadge">Ready</span>
+        <a class="btn" href="https://23f3000375.github.io/clearops-fde/" target="_blank" rel="noopener noreferrer">Phase 1 Portal &#8599;</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="statusToast" class="status-toast" role="status" aria-live="polite"></div>
+
+    <!-- Upload + One-Click Samples -->
+    <section class="intake-card" aria-label="Invoice Upload and Sample Scenarios">
+      <div>
+        <input
+          type="file"
+          id="fileInput"
+          accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+          style="display: none;"
+        />
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload invoice PDF or image">
+          <div class="dropzone-title" id="dropzoneTitle">Drag &amp; drop an invoice here, or click to upload</div>
+          <div class="dropzone-sub">Accepted: PDF, PNG, JPG, WEBP &middot; Max file size: 5 MB</div>
+        </div>
+      </div>
+
+      <div class="samples-panel">
+        <div class="samples-header">
+          <span class="samples-kicker">Try Messy Sample Invoices (1-Click Pipeline Test)</span>
+          <button type="button" class="btn" id="testRejectBtn" style="padding: 4px 9px; font-size: 11.5px;">Test Blank/Reject Gate</button>
+        </div>
+        <div class="sample-buttons" id="sampleButtonsContainer">
+          <button type="button" class="sample-chip active" data-sample-id="sample_clean_gst">
+            <div class="sample-chip-title">1. Clean Indian GST Bill</div>
+            <div class="sample-chip-meta">Valid 15-char GSTIN &middot; Exact Math &rarr; AUTO_APPROVE</div>
+          </button>
+          <button type="button" class="sample-chip" data-sample-id="sample_math_mismatch">
+            <div class="sample-chip-title">2. Math-Mismatch Bill</div>
+            <div class="sample-chip-meta">Line sum &ne; Subtotal &ne; Total &rarr; NEEDS_REVIEW</div>
+          </button>
+          <button type="button" class="sample-chip" data-sample-id="sample_missing_gstin">
+            <div class="sample-chip-title">3. Blurred / No-GSTIN Scan</div>
+            <div class="sample-chip-meta">Tax without GSTIN &middot; Conf 0.66 &rarr; NEEDS_REVIEW</div>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Split View Workbench -->
+    <section class="split-workbench">
+      <!-- Left Pane: Document Preview & Telemetry -->
+      <div class="pane-card">
+        <div class="pane-header">
+          <h2 class="pane-title">Document Preview &amp; Source Telemetry</h2>
+          <span class="badge badge-slate" id="docMimeBadge">application/pdf</span>
+        </div>
+
+        <div class="doc-preview-box" id="docPreviewBox"></div>
+
+        <div class="meta-strip">
+          <div class="meta-pill">
+            <div class="meta-pill-lbl">Filename</div>
+            <div class="meta-pill-val" id="metaFilename">sample_clean_gst.pdf</div>
+          </div>
+          <div class="meta-pill">
+            <div class="meta-pill-lbl">Extractor Engine</div>
+            <div class="meta-pill-val" id="metaProvider">sample-fixture</div>
+          </div>
+          <div class="meta-pill">
+            <div class="meta-pill-lbl">Processing Time</div>
+            <div class="meta-pill-val" id="metaLatency">1.2 ms</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Pane: Extracted Schema, Confidence, Deterministic Rules & Export -->
+      <div class="pane-card">
+        <div class="pane-header">
+          <h2 class="pane-title">Structured Extraction &amp; Deterministic Routing</h2>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn" id="revalidateBtn">Re-Run Validator</button>
+            <button type="button" class="btn" id="copyCsvBtn">Copy CSV</button>
+            <button type="button" class="btn btn-primary" id="downloadJsonBtn">Download JSON</button>
+          </div>
+        </div>
+
+        <div id="routingBanner" class="routing-banner route-AUTO_APPROVE"></div>
+
+        <div class="section-bar">
+          <h3 class="section-subhead">Deterministic Financial &amp; Tax Validation Checks</h3>
+          <span style="font-size: 11.5px; color: var(--text-muted);">Tolerance: &plusmn;0.05</span>
+        </div>
+        <div id="flagsContainer" class="flags-list"></div>
+
+        <div class="section-bar">
+          <h3 class="section-subhead">Extracted Header Fields (Editable &mdash; Fix &amp; Re-Run Validator)</h3>
+        </div>
+        <div id="headerFieldsGrid" class="fields-grid"></div>
+
+        <div class="section-bar">
+          <h3 class="section-subhead">Line Items Breakdown</h3>
+          <span class="mono" style="font-size: 11.5px; color: var(--primary); font-weight: 600;" id="computedLineSumLabel">Line Sum: ₹85,000.00</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Description</th>
+                <th class="num">Qty</th>
+                <th class="num">Unit Price</th>
+                <th class="num">Line Amount</th>
+              </tr>
+            </thead>
+            <tbody id="lineItemsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="section-bar">
+          <h3 class="section-subhead">Totals &amp; Tax Reconciliation (Editable)</h3>
+        </div>
+        <div id="totalsStrip" class="totals-strip"></div>
+      </div>
+    </section>
+
+    <footer class="footer-bar">
+      <div><strong>ClearOps Phase 2</strong> &middot; FastAPI + Gemini 2.5 Flash / Groq + Pure-Python Deterministic Validator</div>
+      <div>Rounding Tolerance: &plusmn;0.05 &middot; Auto-Approve Gate: 0 Errors &amp; Overall Confidence &ge; 0.85</div>
+    </footer>
+  </main>
+
+  <script src="frontend/app.js"></script>
+</body>
+</html>
